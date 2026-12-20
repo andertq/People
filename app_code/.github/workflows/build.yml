@@ -1,0 +1,57 @@
+name: Build APK
+
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Create project
+        run: flutter create build_app --project-name people_memory --platforms android
+
+      - name: Insert our code
+        run: |
+          cp app_code/pubspec.yaml build_app/pubspec.yaml
+          cp app_code/main.dart build_app/lib/main.dart
+          sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' build_app/android/app/src/main/AndroidManifest.xml
+          sed -i 's|android:label="people_memory"|android:label="Люди и воспоминания"|' build_app/android/app/src/main/AndroidManifest.xml
+
+      - name: Enable desugaring
+        run: |
+          python3 - << 'PYEOF'
+          import pathlib
+          kts = pathlib.Path('build_app/android/app/build.gradle.kts')
+          groovy = pathlib.Path('build_app/android/app/build.gradle')
+          if kts.exists():
+              s = kts.read_text()
+              s = s.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
+              s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+              kts.write_text(s)
+          else:
+              s = groovy.read_text()
+              s = s.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true', 1)
+              s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
+              groovy.write_text(s)
+          PYEOF
+
+      - name: Build APK
+        run: |
+          cd build_app
+          flutter pub get
+          flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PeopleMemory-APK
+          path: build_app/build/app/outputs/flutter-apk/app-release.apk
