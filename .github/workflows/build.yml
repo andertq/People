@@ -24,12 +24,15 @@ jobs:
         run: |
           PUBSPEC=$(find app_code -name pubspec.yaml | head -n 1)
           MAIN=$(find app_code -name main.dart | head -n 1)
-          echo "Found pubspec: $PUBSPEC"
-          echo "Found main: $MAIN"
           cp "$PUBSPEC" build_app/pubspec.yaml
           cp "$MAIN" build_app/lib/main.dart
+          sed -i 's|flutter_timezone: ^3.0.1|flutter_timezone: ^5.1.1|' build_app/pubspec.yaml
+          sed -i 's|await FlutterTimezone.getLocalTimezone();|(await FlutterTimezone.getLocalTimezone()).identifier;|' build_app/lib/main.dart
+          grep -n "flutter_timezone" build_app/pubspec.yaml
+          grep -n "getLocalTimezone" build_app/lib/main.dart
           sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' build_app/android/app/src/main/AndroidManifest.xml
           sed -i 's|android:label="people_memory"|android:label="Люди и воспоминания"|' build_app/android/app/src/main/AndroidManifest.xml
+          echo "kotlin.jvm.target.validation.mode=warning" >> build_app/android/gradle.properties
 
       - name: Enable desugaring
         run: |
