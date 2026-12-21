@@ -70,10 +70,15 @@ jobs:
               groovy.write_text(s)
           pub = pathlib.Path('build_app/pubspec.yaml')
           t = pub.read_text()
-          for name, ver in {'flutter_contacts': '^1.1.9+2', 'image_picker': '^1.1.2', 'path_provider': '^2.1.4', 'share_plus': '^10.1.2', 'file_picker': '^13.6.3'}.items():
+          for name, ver in {'flutter_contacts': '^1.1.9+2', 'image_picker': '^1.1.2', 'path_provider': '^2.1.4', 'file_picker': '^13.6.3'}.items():
               if not re.search(r'^\s*' + name + r':', t, re.M):
                   t = t.replace('dependencies:\n', 'dependencies:\n  ' + name + ': ' + ver + '\n', 1)
           pub.write_text(t)
+          main = pathlib.Path('build_app/lib/main.dart')
+          s = main.read_text()
+          s = re.sub(r"await Share\.shareXFiles\(\s*\[XFile\(file\.path\)\],\s*text: '[^']*',?\s*\);", "await FilePicker.platform.saveFile(\n    dialogTitle: 'Сохранить резервную копию',\n    fileName: 'people_backup.json',\n    type: FileType.custom,\n    allowedExtensions: ['json'],\n    bytes: await file.readAsBytes(),\n  );", s)
+          s = s.replace("import 'package:share_plus/share_plus.dart';\n", "")
+          main.write_text(s)
           PYEOF
 
       - name: Build APK
