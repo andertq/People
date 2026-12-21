@@ -1,9 +1,16 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -15,9 +22,9 @@ tz.Location localLocation = tz.UTC;
 
 Future<void> initNotifications() async {
   tzdata.initializeTimeZones();
-
   try {
-    final String timezoneName = await FlutterTimezone.getLocalTimezone();
+    final String timezoneName =
+        (await FlutterTimezone.getLocalTimezone()).identifier;
     localLocation = tz.getLocation(timezoneName);
   } catch (_) {
     localLocation = tz.UTC;
@@ -25,10 +32,8 @@ Future<void> initNotifications() async {
 
   const AndroidInitializationSettings androidSettings =
       AndroidInitializationSettings('@mipmap/ic_launcher');
-
   const InitializationSettings settings =
       InitializationSettings(android: androidSettings);
-
   await notificationsPlugin.initialize(settings);
 
   await notificationsPlugin
@@ -44,10 +49,7 @@ Future<void> scheduleNotification({
   required DateTime when,
 }) async {
   final tz.TZDateTime scheduled = tz.TZDateTime.from(when, localLocation);
-
-  if (!scheduled.isAfter(tz.TZDateTime.now(localLocation))) {
-    return;
-  }
+  if (!scheduled.isAfter(tz.TZDateTime.now(localLocation))) return;
 
   const NotificationDetails details = NotificationDetails(
     android: AndroidNotificationDetails(
@@ -90,6 +92,40 @@ String getPersonName(AppData data, int personId) {
   }
 }
 
+String normPhone(String s) {
+  final String d = s.replaceAll(RegExp(r'\D'), '');
+  return d.length > 10 ? d.substring(d.length - 10) : d;
+}
+
+Future<String> savePhotoBytes(Uint8List bytes) async {
+  final Directory dir = await getApplicationDocumentsDirectory();
+  final Directory photosDir = Directory('${dir.path}/photos');
+  if (!photosDir.existsSync()) photosDir.createSync(recursive: true);
+  final String path = '${photosDir.path}/${newId()}.jpg';
+  await File(path).writeAsBytes(bytes);
+  return path;
+}
+
+Future<String?> pickAndSavePhoto() async {
+  final XFile? file = await ImagePicker()
+      .pickImage(source: ImageSource.gallery, maxWidth: 1024, imageQuality: 85);
+  if (file == null) return null;
+  return savePhotoBytes(await file.readAsBytes());
+}
+
+Widget personAvatar(Person p, {double radius = 20}) {
+  if (p.photoPath.isNotEmpty && File(p.photoPath).existsSync()) {
+    return CircleAvatar(
+      radius: radius,
+      backgroundImage: FileImage(File(p.photoPath)),
+    );
+  }
+  return CircleAvatar(
+    radius: radius,
+    child: Text(p.name.isNotEmpty ? p.name[0].toUpperCase() : '?'),
+  );
+}
+
 Future<DateTime?> pickDateTime(BuildContext context, DateTime initial) async {
   final DateTime? date = await showDatePicker(
     context: context,
@@ -97,14 +133,12 @@ Future<DateTime?> pickDateTime(BuildContext context, DateTime initial) async {
     firstDate: DateTime.now().subtract(const Duration(days: 3650)),
     lastDate: DateTime.now().add(const Duration(days: 3650)),
   );
-
   if (date == null) return null;
 
   final TimeOfDay? time = await showTimePicker(
     context: context,
     initialTime: TimeOfDay.fromDateTime(initial),
   );
-
   if (time == null) return null;
 
   return DateTime(date.year, date.month, date.day, time.hour, time.minute);
@@ -128,16 +162,21 @@ Future<bool> confirmDialog(BuildContext context, String message) async {
       ],
     ),
   );
-
   return result ?? false;
 }
 
 Future<void> removePerson(AppData data, int personId) async {
+  try {
+    final Person p = data.persons.firstWhere((p) => p.id == personId);
+    if (p.photoPath.isNotEmpty && File(p.photoPath).existsSync()) {
+      File(p.photoPath).deleteSync();
+    }
+  } catch (_) {}
+
   final List<int> reminderIds = data.reminders
       .where((r) => r.personId == personId)
       .map((r) => r.id)
       .toList();
-
   for (final int id in reminderIds) {
     await cancelNotification(id);
   }
@@ -191,7 +230,6 @@ Future<void> showAddPersonDialog(
         FilledButton(
           onPressed: () async {
             final String name = nameController.text.trim();
-
             if (name.isEmpty) return;
 
             data.persons.add(
@@ -202,7 +240,6 @@ Future<void> showAddPersonDialog(
                 notes: notesController.text.trim(),
               ),
             );
-
             Navigator.pop(dialogContext);
             await onSave();
           },
@@ -221,9 +258,7 @@ Future<void> showAddMemoryDialog(
 }) async {
   if (data.persons.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Сначала добавьте хотя бы одного человека'),
-      ),
+      const SnackBar(content: Text('Сначала добавьте хотя бы одного человека')),
     );
     return;
   }
@@ -245,28 +280,20 @@ Future<void> showAddMemoryDialog(
                   value: selectedPersonId,
                   decoration: const InputDecoration(labelText: 'Человек'),
                   items: data.persons
-                      .map(
-                        (p) => DropdownMenuItem(
-                          value: p.id,
-                          child: Text(
-                            p.name,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      )
+                      .map((p) => DropdownMenuItem(
+                            value: p.id,
+                            child:
+                                Text(p.name, overflow: TextOverflow.ellipsis),
+                          ))
                       .toList(),
-                  onChanged: (value) {
-                    setDialogState(() {
-                      selectedPersonId = value;
-                    });
-                  },
+                  onChanged: (value) =>
+                      setDialogState(() => selectedPersonId = value),
                 ),
               const SizedBox(height: 12),
               TextField(
                 controller: textController,
-                decoration: const InputDecoration(
-                  labelText: 'Что запомнить *',
-                ),
+                decoration:
+                    const InputDecoration(labelText: 'Что запомнить *'),
                 maxLines: 5,
               ),
             ],
@@ -280,7 +307,6 @@ Future<void> showAddMemoryDialog(
           FilledButton(
             onPressed: () async {
               final String text = textController.text.trim();
-
               if (text.isEmpty || selectedPersonId == null) return;
 
               data.memories.add(
@@ -291,7 +317,6 @@ Future<void> showAddMemoryDialog(
                   date: DateTime.now(),
                 ),
               );
-
               Navigator.pop(dialogContext);
               await onSave();
             },
@@ -311,9 +336,7 @@ Future<void> showAddReminderDialog(
 }) async {
   if (data.persons.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Сначала добавьте хотя бы одного человека'),
-      ),
+      const SnackBar(content: Text('Сначала добавьте хотя бы одного человека')),
     );
     return;
   }
@@ -321,7 +344,6 @@ Future<void> showAddReminderDialog(
   final TextEditingController textController = TextEditingController();
   int? selectedPersonId = fixedPersonId ?? data.persons.first.id;
   DateTime when = DateTime.now().add(const Duration(hours: 1));
-
   final DateFormat formatter = DateFormat('dd.MM.yyyy HH:mm');
 
   await showDialog<void>(
@@ -338,28 +360,20 @@ Future<void> showAddReminderDialog(
                   value: selectedPersonId,
                   decoration: const InputDecoration(labelText: 'Человек'),
                   items: data.persons
-                      .map(
-                        (p) => DropdownMenuItem(
-                          value: p.id,
-                          child: Text(
-                            p.name,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      )
+                      .map((p) => DropdownMenuItem(
+                            value: p.id,
+                            child:
+                                Text(p.name, overflow: TextOverflow.ellipsis),
+                          ))
                       .toList(),
-                  onChanged: (value) {
-                    setDialogState(() {
-                      selectedPersonId = value;
-                    });
-                  },
+                  onChanged: (value) =>
+                      setDialogState(() => selectedPersonId = value),
                 ),
               const SizedBox(height: 12),
               TextField(
                 controller: textController,
-                decoration: const InputDecoration(
-                  labelText: 'О чем напомнить *',
-                ),
+                decoration:
+                    const InputDecoration(labelText: 'О чем напомнить *'),
                 maxLines: 3,
               ),
               const SizedBox(height: 12),
@@ -372,11 +386,8 @@ Future<void> showAddReminderDialog(
                   onPressed: () async {
                     final DateTime? picked =
                         await pickDateTime(dialogContext, when);
-
                     if (picked != null) {
-                      setDialogState(() {
-                        when = picked;
-                      });
+                      setDialogState(() => when = picked);
                     }
                   },
                   child: const Text('Выбрать'),
@@ -393,7 +404,6 @@ Future<void> showAddReminderDialog(
           FilledButton(
             onPressed: () async {
               final String text = textController.text.trim();
-
               if (text.isEmpty || selectedPersonId == null) return;
 
               final Reminder reminder = Reminder(
@@ -402,15 +412,12 @@ Future<void> showAddReminderDialog(
                 text: text,
                 when: when,
               );
-
               data.reminders.add(reminder);
-
               final String personName =
                   getPersonName(data, reminder.personId);
 
               Navigator.pop(dialogContext);
               await onSave();
-
               await scheduleNotification(
                 id: reminder.id,
                 title: 'Напоминание: $personName',
@@ -426,24 +433,241 @@ Future<void> showAddReminderDialog(
   );
 }
 
+Future<void> importFromContacts(
+  BuildContext context,
+  AppData data,
+  Future<void> Function() onSave,
+) async {
+  final bool granted = await FlutterContacts.requestPermission();
+  if (!granted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Нет доступа к контактам')),
+    );
+    return;
+  }
+
+  final List<Contact> all = await FlutterContacts.getContacts(
+    withProperties: true,
+    withPhoto: true,
+  );
+  final List<Contact> list = all
+      .where((c) => c.phones.isNotEmpty && c.displayName.isNotEmpty)
+      .toList();
+
+  if (list.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('В контактах нет людей с телефонами')),
+    );
+    return;
+  }
+
+  final Set<int> selected = <int>{};
+
+  final bool? doImport = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: Text('Контакты (${list.length})'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: MediaQuery.of(context).size.height * 0.6,
+          child: ListView.builder(
+            itemCount: list.length,
+            itemBuilder: (context, i) {
+              final Contact c = list[i];
+              return CheckboxListTile(
+                value: selected.contains(i),
+                onChanged: (v) {
+                  setDialogState(() {
+                    if (v == true) {
+                      selected.add(i);
+                    } else {
+                      selected.remove(i);
+                    }
+                  });
+                },
+                title:
+                    Text(c.displayName, overflow: TextOverflow.ellipsis),
+                subtitle: Text(c.phones.first.number),
+                secondary: (c.photo != null && c.photo!.isNotEmpty)
+                    ? CircleAvatar(backgroundImage: MemoryImage(c.photo!))
+                    : CircleAvatar(
+                        child: Text(c.displayName[0].toUpperCase()),
+                      ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => setDialogState(() {
+              selected.addAll(List.generate(list.length, (i) => i));
+            }),
+            child: const Text('Все'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text('Импорт (${selected.length})'),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  if (doImport != true || selected.isEmpty) return;
+
+  int added = 0;
+  for (final int i in selected) {
+    final Contact c = list[i];
+    final String phone = c.phones.first.number;
+    final String norm = normPhone(phone);
+    final bool exists = data.persons
+        .any((p) => norm.isNotEmpty && normPhone(p.phone) == norm);
+    if (exists) continue;
+
+    String photoPath = '';
+    if (c.photo != null && c.photo!.isNotEmpty) {
+      try {
+        photoPath = await savePhotoBytes(c.photo!);
+      } catch (_) {}
+    }
+
+    data.persons.add(
+      Person(
+        id: newId(),
+        name: c.displayName,
+        phone: phone,
+        notes: '',
+        photoPath: photoPath,
+      ),
+    );
+    added++;
+  }
+
+  await onSave();
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text('Добавлено людей: $added')),
+  );
+}
+
+Future<void> exportBackup(BuildContext context, AppData data) async {
+  final List<Map<String, dynamic>> personsJson = data.persons.map((p) {
+    final Map<String, dynamic> m = p.toJson();
+    if (p.photoPath.isNotEmpty && File(p.photoPath).existsSync()) {
+      try {
+        m['photoBase64'] = base64Encode(File(p.photoPath).readAsBytesSync());
+      } catch (_) {}
+    }
+    return m;
+  }).toList();
+
+  final Map<String, dynamic> payload = {
+    'persons': personsJson,
+    'memories': data.memories.map((e) => e.toJson()).toList(),
+    'reminders': data.reminders.map((e) => e.toJson()).toList(),
+  };
+
+  final Directory dir = await getTemporaryDirectory();
+  final File file = File('${dir.path}/people_backup.json');
+  await file.writeAsString(jsonEncode(payload));
+
+  await Share.shareXFiles(
+    [XFile(file.path)],
+    text: 'Резервная копия «Люди и воспоминания»',
+  );
+}
+
+Future<void> importBackup(
+  BuildContext context,
+  AppData data,
+  Future<void> Function() onSave,
+) async {
+  final FilePickerResult? result = await FilePicker.platform.pickFiles(
+    type: FileType.custom,
+    allowedExtensions: ['json'],
+  );
+  final String? path = result?.files.single.path;
+  if (path == null) return;
+
+  final bool ok = await confirmDialog(
+    context,
+    'Заменить все текущие данные данными из резервной копии?',
+  );
+  if (!ok) return;
+
+  try {
+    final Map<String, dynamic> map =
+        jsonDecode(await File(path).readAsString()) as Map<String, dynamic>;
+
+    final List<Person> newPersons = [];
+    for (final dynamic e in (map['persons'] as List<dynamic>)) {
+      final Map<String, dynamic> m = e as Map<String, dynamic>;
+      final Person p = Person.fromJson(m);
+      final String? b64 = m['photoBase64'] as String?;
+      if (b64 != null && b64.isNotEmpty) {
+        try {
+          p.photoPath = await savePhotoBytes(base64Decode(b64));
+        } catch (_) {}
+      }
+      newPersons.add(p);
+    }
+
+    data.persons = newPersons;
+    data.memories = (map['memories'] as List<dynamic>? ?? [])
+        .map((e) => Memory.fromJson(e as Map<String, dynamic>))
+        .toList();
+    data.reminders = (map['reminders'] as List<dynamic>? ?? [])
+        .map((e) => Reminder.fromJson(e as Map<String, dynamic>))
+        .toList();
+
+    await onSave();
+
+    for (final Reminder r in data.reminders) {
+      if (r.when.isAfter(DateTime.now())) {
+        await scheduleNotification(
+          id: r.id,
+          title: 'Напоминание: ${getPersonName(data, r.personId)}',
+          body: r.text,
+          when: r.when,
+        );
+      }
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Копия восстановлена')),
+    );
+  } catch (_) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Не удалось прочитать файл копии')),
+    );
+  }
+}
+
 class Person {
   Person({
     required this.id,
     required this.name,
     this.phone = '',
     this.notes = '',
+    this.photoPath = '',
   });
 
   final int id;
   String name;
   String phone;
   String notes;
+  String photoPath;
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'phone': phone,
         'notes': notes,
+        'photoPath': photoPath,
       };
 
   factory Person.fromJson(Map<String, dynamic> json) => Person(
@@ -451,6 +675,7 @@ class Person {
         name: json['name']?.toString() ?? '',
         phone: json['phone']?.toString() ?? '',
         notes: json['notes']?.toString() ?? '',
+        photoPath: json['photoPath']?.toString() ?? '',
       );
 }
 
@@ -518,52 +743,33 @@ class AppData {
   Future<void> load() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
 
-    final List<dynamic> personsRaw =
-        jsonDecode(prefs.getString('persons') ?? '[]') as List<dynamic>;
-
-    final List<dynamic> memoriesRaw =
-        jsonDecode(prefs.getString('memories') ?? '[]') as List<dynamic>;
-
-    final List<dynamic> remindersRaw =
-        jsonDecode(prefs.getString('reminders') ?? '[]') as List<dynamic>;
-
-    persons = personsRaw
+    persons = (jsonDecode(prefs.getString('persons') ?? '[]') as List<dynamic>)
         .map((e) => Person.fromJson(e as Map<String, dynamic>))
         .toList();
-
-    memories = memoriesRaw
-        .map((e) => Memory.fromJson(e as Map<String, dynamic>))
-        .toList();
-
-    reminders = remindersRaw
-        .map((e) => Reminder.fromJson(e as Map<String, dynamic>))
-        .toList();
+    memories =
+        (jsonDecode(prefs.getString('memories') ?? '[]') as List<dynamic>)
+            .map((e) => Memory.fromJson(e as Map<String, dynamic>))
+            .toList();
+    reminders =
+        (jsonDecode(prefs.getString('reminders') ?? '[]') as List<dynamic>)
+            .map((e) => Reminder.fromJson(e as Map<String, dynamic>))
+            .toList();
   }
 
   Future<void> save() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-
     await prefs.setString(
-      'persons',
-      jsonEncode(persons.map((e) => e.toJson()).toList()),
-    );
-
+        'persons', jsonEncode(persons.map((e) => e.toJson()).toList()));
     await prefs.setString(
-      'memories',
-      jsonEncode(memories.map((e) => e.toJson()).toList()),
-    );
-
+        'memories', jsonEncode(memories.map((e) => e.toJson()).toList()));
     await prefs.setString(
-      'reminders',
-      jsonEncode(reminders.map((e) => e.toJson()).toList()),
-    );
+        'reminders', jsonEncode(reminders.map((e) => e.toJson()).toList()));
   }
 }
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initNotifications();
-
   runApp(const PeopleMemoryApp());
 }
 
@@ -593,11 +799,9 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final AppData data = AppData();
-
   bool loading = true;
   int tabIndex = 0;
   String search = '';
-
   final DateFormat dateTimeFormatter = DateFormat('dd.MM.yyyy HH:mm');
 
   @override
@@ -608,29 +812,18 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> loadData() async {
     await data.load();
-
-    if (mounted) {
-      setState(() {
-        loading = false;
-      });
-    }
+    if (mounted) setState(() => loading = false);
   }
 
   Future<void> saveData() async {
     await data.save();
-
-    if (mounted) {
-      setState(() {});
-    }
+    if (mounted) setState(() {});
   }
 
-  String personName(int personId) {
-    return getPersonName(data, personId);
-  }
+  String personName(int personId) => getPersonName(data, personId);
 
   List<Person> get filteredPersons {
     final String q = search.trim().toLowerCase();
-
     final List<Person> result = q.isEmpty
         ? List<Person>.from(data.persons)
         : data.persons.where((p) {
@@ -638,45 +831,32 @@ class _HomePageState extends State<HomePage> {
                 p.phone.toLowerCase().contains(q) ||
                 p.notes.toLowerCase().contains(q);
           }).toList();
-
     result.sort(
-      (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-    );
-
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return result;
   }
 
   List<Memory> get filteredMemories {
     final String q = search.trim().toLowerCase();
-
     final List<Memory> result = q.isEmpty
         ? List<Memory>.from(data.memories)
         : data.memories.where((m) {
             return m.text.toLowerCase().contains(q) ||
-                getPersonName(data, m.personId)
-                    .toLowerCase()
-                    .contains(q);
+                getPersonName(data, m.personId).toLowerCase().contains(q);
           }).toList();
-
     result.sort((a, b) => b.date.compareTo(a.date));
-
     return result;
   }
 
   List<Reminder> get filteredReminders {
     final String q = search.trim().toLowerCase();
-
     final List<Reminder> result = q.isEmpty
         ? List<Reminder>.from(data.reminders)
         : data.reminders.where((r) {
             return r.text.toLowerCase().contains(q) ||
-                getPersonName(data, r.personId)
-                    .toLowerCase()
-                    .contains(q);
+                getPersonName(data, r.personId).toLowerCase().contains(q);
           }).toList();
-
     result.sort((a, b) => a.when.compareTo(b.when));
-
     return result;
   }
 
@@ -701,16 +881,35 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Люди и воспоминания'),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'contacts') importFromContacts(context, data, saveData);
+              if (v == 'export') exportBackup(context, data);
+              if (v == 'import') importBackup(context, data, saveData);
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'contacts',
+                child: Text('Импорт из контактов'),
+              ),
+              PopupMenuItem(
+                value: 'export',
+                child: Text('Сохранить копию (экспорт)'),
+              ),
+              PopupMenuItem(
+                value: 'import',
+                child: Text('Восстановить из копии'),
+              ),
+            ],
+          ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(68),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: TextField(
-              onChanged: (value) {
-                setState(() {
-                  search = value;
-                });
-              },
+              onChanged: (value) => setState(() => search = value),
               decoration: InputDecoration(
                 hintText: 'Поиск...',
                 prefixIcon: const Icon(Icons.search),
@@ -729,11 +928,7 @@ class _HomePageState extends State<HomePage> {
           : buildTabContent(),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tabIndex,
-        onDestinationSelected: (index) {
-          setState(() {
-            tabIndex = index;
-          });
-        },
+        onDestinationSelected: (index) => setState(() => tabIndex = index),
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.people_outline),
@@ -773,23 +968,16 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.inbox_outlined,
-              size: 44,
-              color: Theme.of(context).colorScheme.outline,
-            ),
+            Icon(Icons.inbox_outlined,
+                size: 44, color: Theme.of(context).colorScheme.outline),
             const SizedBox(height: 12),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            Text(title,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 6),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
+            Text(subtitle,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium),
           ],
         ),
       ),
@@ -798,11 +986,10 @@ class _HomePageState extends State<HomePage> {
 
   Widget buildPeople() {
     final List<Person> persons = filteredPersons;
-
     if (persons.isEmpty) {
       return emptyState(
         'Пока нет людей',
-        'Добавьте контакт, чтобы хранить заметки, воспоминания и напоминания',
+        'Добавьте контакт вручную или через меню ⋮ → Импорт из контактов',
       );
     }
 
@@ -811,31 +998,19 @@ class _HomePageState extends State<HomePage> {
       itemCount: persons.length,
       itemBuilder: (context, index) {
         final Person person = persons[index];
-
         return Card(
           margin: const EdgeInsets.symmetric(vertical: 5),
           child: ListTile(
-            leading: CircleAvatar(
-              child: Text(
-                person.name.isNotEmpty
-                    ? person.name[0].toUpperCase()
-                    : '?',
-              ),
-            ),
-            title: Text(
-              person.name,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
+            leading: personAvatar(person),
+            title: Text(person.name,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (person.phone.isNotEmpty) Text(person.phone),
                 if (person.notes.isNotEmpty)
-                  Text(
-                    person.notes,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  Text(person.notes,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
               ],
             ),
             trailing: IconButton(
@@ -845,9 +1020,7 @@ class _HomePageState extends State<HomePage> {
                   context,
                   'Удалить ${person.name} и все связанные воспоминания/напоминания?',
                 );
-
                 if (!ok) return;
-
                 await removePerson(data, person.id);
                 await saveData();
               },
@@ -872,7 +1045,6 @@ class _HomePageState extends State<HomePage> {
 
   Widget buildMemories() {
     final List<Memory> memories = filteredMemories;
-
     if (memories.isEmpty) {
       return emptyState(
         'Пока нет воспоминаний',
@@ -885,7 +1057,6 @@ class _HomePageState extends State<HomePage> {
       itemCount: memories.length,
       itemBuilder: (context, index) {
         final Memory memory = memories[index];
-
         return Card(
           margin: const EdgeInsets.symmetric(vertical: 5),
           child: ListTile(
@@ -908,7 +1079,6 @@ class _HomePageState extends State<HomePage> {
 
   Widget buildReminders() {
     final List<Reminder> reminders = filteredReminders;
-
     if (reminders.isEmpty) {
       return emptyState(
         'Пока нет напоминаний',
@@ -922,16 +1092,13 @@ class _HomePageState extends State<HomePage> {
       itemBuilder: (context, index) {
         final Reminder reminder = reminders[index];
         final bool past = reminder.when.isBefore(DateTime.now());
-
         return Card(
           margin: const EdgeInsets.symmetric(vertical: 5),
           child: ListTile(
             title: Text(reminder.text),
             subtitle: Text(
               '${personName(reminder.personId)} • ${dateTimeFormatter.format(reminder.when)}',
-              style: TextStyle(
-                color: past ? Colors.redAccent : null,
-              ),
+              style: TextStyle(color: past ? Colors.redAccent : null),
             ),
             trailing: IconButton(
               icon: const Icon(Icons.delete_outline),
@@ -971,9 +1138,7 @@ class _PersonPageState extends State<PersonPage> {
     final List<Memory> result = widget.data.memories
         .where((m) => m.personId == widget.person.id)
         .toList();
-
     result.sort((a, b) => b.date.compareTo(a.date));
-
     return result;
   }
 
@@ -981,18 +1146,31 @@ class _PersonPageState extends State<PersonPage> {
     final List<Reminder> result = widget.data.reminders
         .where((r) => r.personId == widget.person.id)
         .toList();
-
     result.sort((a, b) => a.when.compareTo(b.when));
-
     return result;
   }
 
   Future<void> refresh() async {
     await widget.onSave();
+    if (mounted) setState(() {});
+  }
 
-    if (mounted) {
-      setState(() {});
-    }
+  Future<void> changePhoto() async {
+    final String? path = await pickAndSavePhoto();
+    if (path == null) return;
+    widget.person.photoPath = path;
+    await refresh();
+  }
+
+  Future<void> removePhoto() async {
+    try {
+      if (widget.person.photoPath.isNotEmpty &&
+          File(widget.person.photoPath).existsSync()) {
+        File(widget.person.photoPath).deleteSync();
+      }
+    } catch (_) {}
+    widget.person.photoPath = '';
+    await refresh();
   }
 
   Future<void> deleteThisPerson() async {
@@ -1000,36 +1178,25 @@ class _PersonPageState extends State<PersonPage> {
       context,
       'Удалить ${widget.person.name} и все связанные воспоминания/напоминания?',
     );
-
     if (!ok) return;
-
     await removePerson(widget.data, widget.person.id);
     await widget.onSave();
-
-    if (mounted) {
-      Navigator.pop(context);
-    }
+    if (mounted) Navigator.pop(context);
   }
 
   Widget sectionTitle(String text) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Text(
-        text,
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
+      child: Text(text, style: Theme.of(context).textTheme.titleMedium),
     );
   }
 
   Widget emptyText(String text) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-      ),
+      child: Text(text,
+          style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant)),
     );
   }
 
@@ -1052,16 +1219,13 @@ class _PersonPageState extends State<PersonPage> {
 
   Widget reminderItem(Reminder reminder) {
     final bool past = reminder.when.isBefore(DateTime.now());
-
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
       child: ListTile(
         title: Text(reminder.text),
         subtitle: Text(
           dateTimeFormatter.format(reminder.when),
-          style: TextStyle(
-            color: past ? Colors.redAccent : null,
-          ),
+          style: TextStyle(color: past ? Colors.redAccent : null),
         ),
         trailing: IconButton(
           icon: const Icon(Icons.delete_outline),
@@ -1096,20 +1260,40 @@ class _PersonPageState extends State<PersonPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (widget.person.phone.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.phone, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(child: Text(widget.person.phone)),
-                        ],
+                  Row(
+                    children: [
+                      personAvatar(widget.person, radius: 32),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(widget.person.name,
+                                style:
+                                    Theme.of(context).textTheme.titleMedium),
+                            if (widget.person.phone.isNotEmpty)
+                              Text(widget.person.phone),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Поставить фото',
+                        icon: const Icon(Icons.photo_camera),
+                        onPressed: changePhoto,
+                      ),
+                    ],
+                  ),
+                  if (widget.person.photoPath.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: removePhoto,
+                        child: const Text('Убрать фото'),
                       ),
                     ),
                   if (widget.person.notes.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.only(top: 8),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1119,9 +1303,6 @@ class _PersonPageState extends State<PersonPage> {
                         ],
                       ),
                     ),
-                  if (widget.person.phone.isEmpty &&
-                      widget.person.notes.isEmpty)
-                    const Text('Нет заметок'),
                 ],
               ),
             ),
@@ -1132,26 +1313,22 @@ class _PersonPageState extends State<PersonPage> {
             runSpacing: 8,
             children: [
               FilledButton.icon(
-                onPressed: () {
-                  showAddMemoryDialog(
-                    context,
-                    widget.data,
-                    refresh,
-                    fixedPersonId: widget.person.id,
-                  );
-                },
+                onPressed: () => showAddMemoryDialog(
+                  context,
+                  widget.data,
+                  refresh,
+                  fixedPersonId: widget.person.id,
+                ),
                 icon: const Icon(Icons.add),
                 label: const Text('Воспоминание'),
               ),
               OutlinedButton.icon(
-                onPressed: () {
-                  showAddReminderDialog(
-                    context,
-                    widget.data,
-                    refresh,
-                    fixedPersonId: widget.person.id,
-                  );
-                },
+                onPressed: () => showAddReminderDialog(
+                  context,
+                  widget.data,
+                  refresh,
+                  fixedPersonId: widget.person.id,
+                ),
                 icon: const Icon(Icons.alarm_add),
                 label: const Text('Напоминание'),
               ),
