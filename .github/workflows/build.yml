@@ -70,25 +70,22 @@ jobs:
               s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
               s += '\nandroid {\n    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n}\n'
               groovy.write_text(s)
+          mirror_kts = 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n        '
+          for f in [pathlib.Path('build_app/android/settings.gradle.kts'), pathlib.Path('build_app/android/build.gradle.kts')]:
+              if f.exists():
+                  t = f.read_text()
+                  t = t.replace('google()', mirror_kts + 'google()')
+                  f.write_text(t)
+          if groovy.exists():
+              t = groovy.read_text()
+              t = t.replace('google()', "maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }\n        google()")
+              groovy.write_text(t)
           pub = pathlib.Path('build_app/pubspec.yaml')
           t = pub.read_text()
           for name, ver in {'flutter_contacts': '^1.1.9+2', 'image_picker': '^1.1.2', 'path_provider': '^2.1.4'}.items():
               if not re.search(r'^\s*' + name + r':', t, re.M):
                   t = t.replace('dependencies:\n', 'dependencies:\n  ' + name + ': ' + ver + '\n', 1)
           pub.write_text(t)
-          m = pathlib.Path('build_app/lib/main.dart')
-          s = m.read_text()
-          s = s.replace("import 'package:file_picker/file_picker.dart';\n", "")
-          s = s.replace("import 'package:share_plus/share_plus.dart';\n", "")
-          s = s.replace("import 'package:flutter/material.dart';\n", "import 'package:flutter/material.dart';\nimport 'package:flutter/services.dart';\n", 1)
-          s = re.sub(r"final bool granted = await FlutterContacts\.requestPermission\(\);\s*if \(!granted\) \{\s*ScaffoldMessenger\.of\(context\)\.showSnackBar\(\s*const SnackBar\(content: Text\('Нет доступа к контактам'\)\),\s*\);\s*return;\s*\}", "bool granted = false;\n  try {\n    granted = await FlutterContacts.requestPermission(readonly: true);\n  } catch (_) {}", s)
-          s = re.sub(r"final List<Contact> all = await FlutterContacts\.getContacts\(\s*withProperties: true,\s*withPhoto: true,\s*\);", "List<Contact> all;\n  try {\n    all = await FlutterContacts.getContacts(\n      withProperties: true,\n      withPhoto: true,\n    );\n  } catch (_) {\n    ScaffoldMessenger.of(context).showSnackBar(\n      const SnackBar(content: Text('Не удалось прочитать контакты')),\n    );\n    return;\n  }", s)
-          s = re.sub(r"final Directory dir = await getTemporaryDirectory\(\);\s*final File file = File\('\$\{dir\.path\}/people_backup\.json'\);\s*await file\.writeAsString\(jsonEncode\(payload\)\);\s*await Share\.shareXFiles\(\s*\[XFile\(file\.path\)\],\s*text: '[^']*',?\s*\);", "await Clipboard.setData(ClipboardData(text: jsonEncode(payload)));\n  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Копия в буфере обмена. Вставь в заметки или Telegram и сохрани.')));", s)
-          s = re.sub(r"final FilePickerResult\? result = await FilePicker\.platform\.pickFiles\(\s*type: FileType\.custom,\s*allowedExtensions: \['json'\],\s*\);\s*final String\? path = result\?\.files\.single\.path;\s*if \(path == null\) return;", "final ClipboardData? clip = await Clipboard.getData(Clipboard.kTextPlain);\n  final String content = clip?.text ?? '';\n  if (content.isEmpty) {\n    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Буфер обмена пуст')));\n    return;\n  }", s)
-          s = s.replace("jsonDecode(await File(path).readAsString())", "jsonDecode(content)")
-          s = s.replace("child: Text('Сохранить копию (экспорт)')", "child: Text('Скопировать копию в буфер')")
-          s = s.replace("child: Text('Восстановить из копии')", "child: Text('Восстановить из буфера')")
-          m.write_text(s)
           PYEOF
 
       - name: Build APK
