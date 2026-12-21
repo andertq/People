@@ -2,6 +2,9 @@ name: Build APK
 
 on: [push, workflow_dispatch]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,6 +23,19 @@ jobs:
       - name: Create project
         run: flutter create build_app --project-name people_memory --platforms android
 
+      - name: Stable signing key
+        run: |
+          mkdir -p signing
+          if [ ! -f signing/people.jks ]; then
+            keytool -genkeypair -keystore signing/people.jks -storepass people123 -keypass people123 -alias people -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=People Memory"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add signing/people.jks
+            git commit -m "Add stable signing key [skip ci]"
+            git push origin HEAD:${{ github.ref_name }}
+          fi
+          cp signing/people.jks build_app/android/app/people.jks
+
       - name: Insert our code
         run: |
           PUBSPEC=$(find app_code -name pubspec.yaml | head -n 1)
@@ -27,29 +43,37 @@ jobs:
           cp "$PUBSPEC" build_app/pubspec.yaml
           cp "$MAIN" build_app/lib/main.dart
           sed -i 's|flutter_timezone: ^3.0.1|flutter_timezone: ^5.1.1|' build_app/pubspec.yaml
-          sed -i 's|await FlutterTimezone.getLocalTimezone();|(await FlutterTimezone.getLocalTimezone()).identifier;|' build_app/lib/main.dart
-          grep -n "flutter_timezone" build_app/pubspec.yaml
-          grep -n "getLocalTimezone" build_app/lib/main.dart
-          sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' build_app/android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.READ_CONTACTS"/>\n    <application|' build_app/android/app/src/main/AndroidManifest.xml
           sed -i 's|android:label="people_memory"|android:label="Люди и воспоминания"|' build_app/android/app/src/main/AndroidManifest.xml
           echo "kotlin.jvm.target.validation.mode=warning" >> build_app/android/gradle.properties
 
-      - name: Enable desugaring
+      - name: Patch gradle and pubspec
         run: |
           python3 - << 'PYEOF'
-          import pathlib
-          kts = pathlib.Path('build_app/android/app/build.gradle.kts')
-          groovy = pathlib.Path('build_app/android/app/build.gradle')
+          import pathlib, re
+          app = pathlib.Path('build_app/android/app')
+          kts = app / 'build.gradle.kts'
+          groovy = app / 'build.gradle'
           if kts.exists():
               s = kts.read_text()
               s = s.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
+              s = s.replace('buildTypes {', 'signingConfigs {\n        create("release") {\n            storeFile = file("people.jks")\n            storePassword = "people123"\n            keyPassword = "people123"\n            keyAlias = "people"\n        }\n    }\n    buildTypes {', 1)
+              s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")', 1)
               s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
               kts.write_text(s)
           else:
               s = groovy.read_text()
               s = s.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true', 1)
+              s = s.replace('buildTypes {', 'signingConfigs {\n        release {\n            storeFile file("people.jks")\n            storePassword "people123"\n            keyPassword "people123"\n            keyAlias "people"\n        }\n    }\n    buildTypes {', 1)
+              s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release', 1)
               s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
               groovy.write_text(s)
+          pub = pathlib.Path('build_app/pubspec.yaml')
+          t = pub.read_text()
+          for name, ver in {'flutter_contacts': '^1.1.9+2', 'image_picker': '^1.1.2', 'path_provider': '^2.1.4', 'share_plus': '^10.1.2', 'file_picker': '^8.1.6'}.items():
+              if not re.search(r'^\s*' + name + r':', t, re.M):
+                  t = t.replace('dependencies:\n', 'dependencies:\n  ' + name + ': ' + ver + '\n', 1)
+          pub.write_text(t)
           PYEOF
 
       - name: Build APK
