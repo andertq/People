@@ -68,9 +68,19 @@ jobs:
               s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release', 1)
               s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
               groovy.write_text(s)
+          root_kts = pathlib.Path('build_app/android/build.gradle.kts')
+          root_groovy = pathlib.Path('build_app/android/build.gradle')
+          if root_kts.exists():
+              s = root_kts.read_text()
+              s += '\nsubprojects {\n    afterEvaluate {\n        val androidExt = extensions.findByName("android")\n        if (androidExt != null) {\n            val setter = androidExt.javaClass.methods.firstOrNull { it.name == "setCompileSdk" && it.parameterCount == 1 }\n            setter?.invoke(androidExt, 36)\n        }\n    }\n}\n'
+              root_kts.write_text(s)
+          else:
+              s = root_groovy.read_text()
+              s += '\nsubprojects {\n    afterEvaluate { p ->\n        def androidExt = p.extensions.findByName("android")\n        if (androidExt != null) {\n            androidExt.compileSdk = 36\n        }\n    }\n}\n'
+              root_groovy.write_text(s)
           pub = pathlib.Path('build_app/pubspec.yaml')
           t = pub.read_text()
-          for name, ver in {'flutter_contacts': '^1.1.9+2', 'image_picker': '^1.1.2', 'path_provider': '^2.1.4', 'file_picker': '^13.6.3'}.items():
+          for name, ver in {'flutter_contacts': '^1.1.9+2', 'image_picker': '^1.1.2', 'path_provider': '^2.1.4', 'file_picker': '^8.3.7'}.items():
               if not re.search(r'^\s*' + name + r':', t, re.M):
                   t = t.replace('dependencies:\n', 'dependencies:\n  ' + name + ': ' + ver + '\n', 1)
           pub.write_text(t)
