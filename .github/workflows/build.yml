@@ -70,7 +70,7 @@ jobs:
               groovy.write_text(s)
           pub = pathlib.Path('build_app/pubspec.yaml')
           t = pub.read_text()
-          for name, ver in {'flutter_contacts': '^2.6.4', 'image_picker': '^1.1.2', 'path_provider': '^2.1.4'}.items():
+          for name, ver in {'flutter_contacts': '^1.1.9+2', 'image_picker': '^1.1.2', 'path_provider': '^2.1.4'}.items():
               if not re.search(r'^\s*' + name + r':', t, re.M):
                   t = t.replace('dependencies:\n', 'dependencies:\n  ' + name + ': ' + ver + '\n', 1)
           pub.write_text(t)
