@@ -2,18 +2,53 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+
+const Color kBg = Color(0xFF0B1524);
+const Color kCard = Color(0xFF13223C);
+const Color kCard2 = Color(0xFF0F1B30);
+const Color kTeal = Color(0xFF19C2D4);
+const Color kTealDark = Color(0xFF0E7C86);
+const Color kCopper = Color(0xFFE0A45E);
+const Color kCopperDark = Color(0xFFB87333);
+const Color kTextMain = Color(0xFFEAF4F8);
+const Color kTextSub = Color(0xFF8FA6BC);
+
+const LinearGradient gradWater = LinearGradient(
+  colors: [Color(0xFF19C2D4), Color(0xFF0E7C86)],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+);
+const LinearGradient gradCopper = LinearGradient(
+  colors: [Color(0xFFE0A45E), Color(0xFFB87333)],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+);
+const LinearGradient gradSteel = LinearGradient(
+  colors: [Color(0xFF1B2C4A), Color(0xFF13223C)],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+);
+const LinearGradient gradTealCard = LinearGradient(
+  colors: [Color(0xFF10394A), Color(0xFF13223C)],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+);
+const LinearGradient gradCopperCard = LinearGradient(
+  colors: [Color(0xFF3A2A18), Color(0xFF13223C)],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+);
 
 final FlutterLocalNotificationsPlugin notificationsPlugin =
     FlutterLocalNotificationsPlugin();
@@ -113,16 +148,52 @@ Future<String?> pickAndSavePhoto() async {
   return savePhotoBytes(await file.readAsBytes());
 }
 
-Widget personAvatar(Person p, {double radius = 20}) {
+Widget personAvatar(Person p, {double radius = 22}) {
   if (p.photoPath.isNotEmpty && File(p.photoPath).existsSync()) {
-    return CircleAvatar(
-      radius: radius,
-      backgroundImage: FileImage(File(p.photoPath)),
+    return Container(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: kTeal, width: 2),
+      ),
+      child: CircleAvatar(
+        radius: radius,
+        backgroundImage: FileImage(File(p.photoPath)),
+      ),
     );
   }
-  return CircleAvatar(
-    radius: radius,
-    child: Text(p.name.isNotEmpty ? p.name[0].toUpperCase() : '?'),
+  return Container(
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      gradient: gradWater,
+      border: Border.all(color: const Color(0x33FFFFFF)),
+    ),
+    child: CircleAvatar(
+      radius: radius,
+      backgroundColor: Colors.transparent,
+      child: Text(
+        p.name.isNotEmpty ? p.name[0].toUpperCase() : '?',
+        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+      ),
+    ),
+  );
+}
+
+Widget gCard({required LinearGradient gradient, required Widget child}) {
+  return Container(
+    margin: const EdgeInsets.symmetric(vertical: 6),
+    decoration: BoxDecoration(
+      gradient: gradient,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: const Color(0x10FFFFFF)),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x40000000),
+          blurRadius: 12,
+          offset: Offset(0, 6),
+        ),
+      ],
+    ),
+    child: child,
   );
 }
 
@@ -156,6 +227,7 @@ Future<bool> confirmDialog(BuildContext context, String message) async {
           child: const Text('Отмена'),
         ),
         FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: kCopperDark),
           onPressed: () => Navigator.pop(dialogContext, true),
           child: const Text('Да'),
         ),
@@ -228,6 +300,7 @@ Future<void> showAddPersonDialog(
           child: const Text('Отмена'),
         ),
         FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: kCopperDark),
           onPressed: () async {
             final String name = nameController.text.trim();
             if (name.isEmpty) return;
@@ -305,6 +378,7 @@ Future<void> showAddMemoryDialog(
             child: const Text('Отмена'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kTealDark),
             onPressed: () async {
               final String text = textController.text.trim();
               if (text.isEmpty || selectedPersonId == null) return;
@@ -379,10 +453,11 @@ Future<void> showAddReminderDialog(
               const SizedBox(height: 12),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.event),
+                leading: const Icon(Icons.event, color: kCopper),
                 title: const Text('Когда'),
                 subtitle: Text(formatter.format(when)),
                 trailing: FilledButton.tonal(
+                  style: FilledButton.styleFrom(backgroundColor: kCopperDark),
                   onPressed: () async {
                     final DateTime? picked =
                         await pickDateTime(dialogContext, when);
@@ -402,6 +477,7 @@ Future<void> showAddReminderDialog(
             child: const Text('Отмена'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kCopperDark),
             onPressed: () async {
               final String text = textController.text.trim();
               if (text.isEmpty || selectedPersonId == null) return;
@@ -438,18 +514,24 @@ Future<void> importFromContacts(
   AppData data,
   Future<void> Function() onSave,
 ) async {
-  final bool granted = await FlutterContacts.requestPermission();
-  if (!granted) {
+  bool granted = false;
+  try {
+    granted = await FlutterContacts.requestPermission(readonly: true);
+  } catch (_) {}
+
+  List<Contact> all;
+  try {
+    all = await FlutterContacts.getContacts(
+      withProperties: true,
+      withPhoto: true,
+    );
+  } catch (_) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Нет доступа к контактам')),
+      const SnackBar(content: Text('Не удалось прочитать контакты')),
     );
     return;
   }
 
-  final List<Contact> all = await FlutterContacts.getContacts(
-    withProperties: true,
-    withPhoto: true,
-  );
   final List<Contact> list = all
       .where((c) => c.phones.isNotEmpty && c.displayName.isNotEmpty)
       .toList();
@@ -510,6 +592,7 @@ Future<void> importFromContacts(
             child: const Text('Все'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kCopperDark),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text('Импорт (${selected.length})'),
           ),
@@ -571,13 +654,11 @@ Future<void> exportBackup(BuildContext context, AppData data) async {
     'reminders': data.reminders.map((e) => e.toJson()).toList(),
   };
 
-  final Directory dir = await getTemporaryDirectory();
-  final File file = File('${dir.path}/people_backup.json');
-  await file.writeAsString(jsonEncode(payload));
-
-  await Share.shareXFiles(
-    [XFile(file.path)],
-    text: 'Резервная копия «Люди и воспоминания»',
+  await Clipboard.setData(ClipboardData(text: jsonEncode(payload)));
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text('Копия в буфере обмена. Вставь в заметки или Telegram и сохрани.'),
+    ),
   );
 }
 
@@ -586,12 +667,14 @@ Future<void> importBackup(
   AppData data,
   Future<void> Function() onSave,
 ) async {
-  final FilePickerResult? result = await FilePicker.platform.pickFiles(
-    type: FileType.custom,
-    allowedExtensions: ['json'],
-  );
-  final String? path = result?.files.single.path;
-  if (path == null) return;
+  final ClipboardData? clip = await Clipboard.getData(Clipboard.kTextPlain);
+  final String content = clip?.text ?? '';
+  if (content.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Буфер обмена пуст')),
+    );
+    return;
+  }
 
   final bool ok = await confirmDialog(
     context,
@@ -601,7 +684,7 @@ Future<void> importBackup(
 
   try {
     final Map<String, dynamic> map =
-        jsonDecode(await File(path).readAsString()) as Map<String, dynamic>;
+        jsonDecode(content) as Map<String, dynamic>;
 
     final List<Person> newPersons = [];
     for (final dynamic e in (map['persons'] as List<dynamic>)) {
@@ -782,8 +865,30 @@ class PeopleMemoryApp extends StatelessWidget {
       title: 'Люди и воспоминания',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         useMaterial3: true,
+        brightness: Brightness.dark,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: kTeal,
+          brightness: Brightness.dark,
+        ),
+        scaffoldBackgroundColor: kBg,
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          surfaceTintColor: Colors.transparent,
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: kCard2,
+          indicatorColor: const Color(0xFF0E3A40),
+          labelTextStyle: const WidgetStatePropertyAll(
+            TextStyle(color: kTextSub, fontSize: 12),
+          ),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          backgroundColor: kCard2,
+          behavior: SnackBarBehavior.floating,
+          contentTextStyle: const TextStyle(color: kTextMain),
+        ),
       ),
       home: const HomePage(),
     );
@@ -880,9 +985,31 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Люди и воспоминания'),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                gradient: gradCopper,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.plumbing, color: Colors.white, size: 20),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'Люди и воспоминания',
+                style: TextStyle(
+                  color: kTextMain,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
         actions: [
           PopupMenuButton<String>(
+            iconColor: kTextSub,
             onSelected: (v) {
               if (v == 'contacts') importFromContacts(context, data, saveData);
               if (v == 'export') exportBackup(context, data);
@@ -895,11 +1022,11 @@ class _HomePageState extends State<HomePage> {
               ),
               PopupMenuItem(
                 value: 'export',
-                child: Text('Сохранить копию (экспорт)'),
+                child: Text('Скопировать копию в буфер'),
               ),
               PopupMenuItem(
                 value: 'import',
-                child: Text('Восстановить из копии'),
+                child: Text('Восстановить из буфера'),
               ),
             ],
           ),
@@ -909,13 +1036,17 @@ class _HomePageState extends State<HomePage> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: TextField(
+              style: const TextStyle(color: kTextMain),
+              cursorColor: kTeal,
               onChanged: (value) => setState(() => search = value),
               decoration: InputDecoration(
                 hintText: 'Поиск...',
-                prefixIcon: const Icon(Icons.search),
+                hintStyle: const TextStyle(color: kTextSub),
+                prefixIcon: const Icon(Icons.search, color: kTeal),
                 filled: true,
+                fillColor: kCard2,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(16),
                   borderSide: BorderSide.none,
                 ),
               ),
@@ -931,24 +1062,26 @@ class _HomePageState extends State<HomePage> {
         onDestinationSelected: (index) => setState(() => tabIndex = index),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
+            icon: Icon(Icons.people_outline, color: kTextSub),
+            selectedIcon: Icon(Icons.people, color: kTeal),
             label: 'Люди',
           ),
           NavigationDestination(
-            icon: Icon(Icons.auto_stories_outlined),
-            selectedIcon: Icon(Icons.auto_stories),
+            icon: Icon(Icons.auto_stories_outlined, color: kTextSub),
+            selectedIcon: Icon(Icons.auto_stories, color: kTeal),
             label: 'Воспоминания',
           ),
           NavigationDestination(
-            icon: Icon(Icons.notifications_none),
-            selectedIcon: Icon(Icons.notifications),
+            icon: Icon(Icons.notifications_none, color: kTextSub),
+            selectedIcon: Icon(Icons.notifications, color: kTeal),
             label: 'Напоминания',
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: onAddPressed,
+        backgroundColor: kCopperDark,
+        foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
         label: Text(addButtonLabel),
       ),
@@ -968,16 +1101,30 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.inbox_outlined,
-                size: 44, color: Theme.of(context).colorScheme.outline),
-            const SizedBox(height: 12),
-            Text(title,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: const BoxDecoration(
+                gradient: gradWater,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.plumbing, size: 40, color: Colors.white),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: kTextMain,
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
             const SizedBox(height: 6),
-            Text(subtitle,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: kTextSub),
+            ),
           ],
         ),
       ),
@@ -998,23 +1145,34 @@ class _HomePageState extends State<HomePage> {
       itemCount: persons.length,
       itemBuilder: (context, index) {
         final Person person = persons[index];
-        return Card(
-          margin: const EdgeInsets.symmetric(vertical: 5),
+        return gCard(
+          gradient: gradSteel,
           child: ListTile(
             leading: personAvatar(person),
-            title: Text(person.name,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
+            title: Text(
+              person.name,
+              style: const TextStyle(
+                color: kTextMain,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (person.phone.isNotEmpty) Text(person.phone),
+                if (person.phone.isNotEmpty)
+                  Text(person.phone,
+                      style: const TextStyle(color: kTeal)),
                 if (person.notes.isNotEmpty)
-                  Text(person.notes,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(
+                    person.notes,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: kTextSub),
+                  ),
               ],
             ),
             trailing: IconButton(
-              icon: const Icon(Icons.delete_outline),
+              icon: const Icon(Icons.delete_outline, color: kTextSub),
               onPressed: () async {
                 final bool ok = await confirmDialog(
                   context,
@@ -1057,15 +1215,17 @@ class _HomePageState extends State<HomePage> {
       itemCount: memories.length,
       itemBuilder: (context, index) {
         final Memory memory = memories[index];
-        return Card(
-          margin: const EdgeInsets.symmetric(vertical: 5),
+        return gCard(
+          gradient: gradTealCard,
           child: ListTile(
-            title: Text(memory.text),
+            title: Text(memory.text,
+                style: const TextStyle(color: kTextMain)),
             subtitle: Text(
               '${personName(memory.personId)} • ${dateTimeFormatter.format(memory.date)}',
+              style: const TextStyle(color: kTeal),
             ),
             trailing: IconButton(
-              icon: const Icon(Icons.delete_outline),
+              icon: const Icon(Icons.delete_outline, color: kTextSub),
               onPressed: () async {
                 data.memories.removeWhere((m) => m.id == memory.id);
                 await saveData();
@@ -1092,16 +1252,19 @@ class _HomePageState extends State<HomePage> {
       itemBuilder: (context, index) {
         final Reminder reminder = reminders[index];
         final bool past = reminder.when.isBefore(DateTime.now());
-        return Card(
-          margin: const EdgeInsets.symmetric(vertical: 5),
+        return gCard(
+          gradient: gradCopperCard,
           child: ListTile(
-            title: Text(reminder.text),
+            title: Text(reminder.text,
+                style: const TextStyle(color: kTextMain)),
             subtitle: Text(
               '${personName(reminder.personId)} • ${dateTimeFormatter.format(reminder.when)}',
-              style: TextStyle(color: past ? Colors.redAccent : null),
+              style: TextStyle(
+                color: past ? Colors.redAccent : kCopper,
+              ),
             ),
             trailing: IconButton(
-              icon: const Icon(Icons.delete_outline),
+              icon: const Icon(Icons.delete_outline, color: kTextSub),
               onPressed: () async {
                 await cancelNotification(reminder.id);
                 data.reminders.removeWhere((r) => r.id == reminder.id);
@@ -1187,27 +1350,35 @@ class _PersonPageState extends State<PersonPage> {
   Widget sectionTitle(String text) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Text(text, style: Theme.of(context).textTheme.titleMedium),
+      child: Text(
+        text,
+        style: const TextStyle(
+          color: kTeal,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.5,
+        ),
+      ),
     );
   }
 
   Widget emptyText(String text) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Text(text,
-          style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant)),
+      child: Text(text, style: const TextStyle(color: kTextSub)),
     );
   }
 
   Widget memoryItem(Memory memory) {
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
+    return gCard(
+      gradient: gradTealCard,
       child: ListTile(
-        title: Text(memory.text),
-        subtitle: Text(dateTimeFormatter.format(memory.date)),
+        title:
+            Text(memory.text, style: const TextStyle(color: kTextMain)),
+        subtitle: Text(dateTimeFormatter.format(memory.date),
+            style: const TextStyle(color: kTeal)),
         trailing: IconButton(
-          icon: const Icon(Icons.delete_outline),
+          icon: const Icon(Icons.delete_outline, color: kTextSub),
           onPressed: () async {
             widget.data.memories.removeWhere((m) => m.id == memory.id);
             await refresh();
@@ -1219,16 +1390,17 @@ class _PersonPageState extends State<PersonPage> {
 
   Widget reminderItem(Reminder reminder) {
     final bool past = reminder.when.isBefore(DateTime.now());
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
+    return gCard(
+      gradient: gradCopperCard,
       child: ListTile(
-        title: Text(reminder.text),
+        title:
+            Text(reminder.text, style: const TextStyle(color: kTextMain)),
         subtitle: Text(
           dateTimeFormatter.format(reminder.when),
-          style: TextStyle(color: past ? Colors.redAccent : null),
+          style: TextStyle(color: past ? Colors.redAccent : kCopper),
         ),
         trailing: IconButton(
-          icon: const Icon(Icons.delete_outline),
+          icon: const Icon(Icons.delete_outline, color: kTextSub),
           onPressed: () async {
             await cancelNotification(reminder.id);
             widget.data.reminders.removeWhere((r) => r.id == reminder.id);
@@ -1243,10 +1415,13 @@ class _PersonPageState extends State<PersonPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.person.name),
+        title: Text(
+          widget.person.name,
+          style: const TextStyle(color: kTextMain, fontWeight: FontWeight.w700),
+        ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.delete_outline),
+            icon: const Icon(Icons.delete_outline, color: kTextSub),
             onPressed: deleteThisPerson,
           ),
         ],
@@ -1254,57 +1429,84 @@ class _PersonPageState extends State<PersonPage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      personAvatar(widget.person, radius: 32),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(widget.person.name,
-                                style:
-                                    Theme.of(context).textTheme.titleMedium),
-                            if (widget.person.phone.isNotEmpty)
-                              Text(widget.person.phone),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Поставить фото',
-                        icon: const Icon(Icons.photo_camera),
-                        onPressed: changePhoto,
-                      ),
-                    ],
-                  ),
-                  if (widget.person.photoPath.isNotEmpty)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton(
-                        onPressed: removePhoto,
-                        child: const Text('Убрать фото'),
-                      ),
-                    ),
-                  if (widget.person.notes.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Row(
+          Container(
+            decoration: BoxDecoration(
+              gradient: gradWater,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x40000000),
+                  blurRadius: 14,
+                  offset: Offset(0, 8),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    personAvatar(widget.person, radius: 32),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.notes, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(child: Text(widget.person.notes)),
+                          Text(
+                            widget.person.name,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (widget.person.phone.isNotEmpty)
+                            Text(
+                              widget.person.phone,
+                              style: const TextStyle(color: Color(0xCCFFFFFF)),
+                            ),
                         ],
                       ),
                     ),
-                ],
-              ),
+                    IconButton(
+                      tooltip: 'Поставить фото',
+                      icon: const Icon(Icons.photo_camera,
+                          color: Colors.white),
+                      onPressed: changePhoto,
+                    ),
+                  ],
+                ),
+                if (widget.person.photoPath.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: removePhoto,
+                      child: const Text(
+                        'Убрать фото',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                if (widget.person.notes.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.notes,
+                            size: 18, color: Color(0xCCFFFFFF)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            widget.person.notes,
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(height: 12),
@@ -1313,16 +1515,21 @@ class _PersonPageState extends State<PersonPage> {
             runSpacing: 8,
             children: [
               FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: kTealDark),
                 onPressed: () => showAddMemoryDialog(
                   context,
                   widget.data,
                   refresh,
                   fixedPersonId: widget.person.id,
                 ),
-                icon: const Icon(Icons.add),
+                icon: const Icon(Icons.water_drop),
                 label: const Text('Воспоминание'),
               ),
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: kCopper,
+                  side: const BorderSide(color: kCopperDark),
+                ),
                 onPressed: () => showAddReminderDialog(
                   context,
                   widget.data,
